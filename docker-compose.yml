@@ -1,0 +1,8 @@
+services:
+  payment-api:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      PORT: "8080"
+      VELOCITY_WINDOW_SECONDS: "60"
