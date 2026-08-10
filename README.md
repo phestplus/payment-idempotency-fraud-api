@@ -1,6 +1,6 @@
 # Idempotent Payment Processing API with Fraud Rule Engine
 
-A payment API in Go that survives client retries without double-charging, and screens every attempt through an explainable, rule-based fraud check before it reaches the (mock) processor. Built to prove I understand the two problems that actually break payment systems in production: unsafe retries and untraceable fraud decisions.
+A payment API in Go that survives client retries without double-charging, and screens every attempt through an explainable, rule-based fraud check before it reaches the (mock) processor. It targets the two problems that break payment systems in production: unsafe retries and untraceable fraud decisions.
 
 ## A mock-data-only disclaimer, upfront
 
@@ -12,18 +12,18 @@ Nothing in this project touches a real payment processor, a real card number, or
 2. **The harder version of the same problem: a genuine race.** Two requests carrying the same idempotency key can arrive at nearly the same instant, not a sequential retry but true concurrency, for example a double-tapped submit button, or a client's own retry logic firing before the first attempt's response even comes back. Handling the sequential case alone isn't enough.
 3. **Fraud decisions need to be explainable.** A denied customer needs an answer, a support agent needs to be able to see why a charge was flagged, and a dispute or audit needs a record of the decision. A fraud system that can't produce a reason isn't usable in a real payment flow.
 
-## What I built
+## Components
 
 - **`internal/idempotency`**: a claim-and-wait store keyed by a client-supplied `Idempotency-Key` header. The first request for a key processes for real; every other request for that same key, whether it arrives one millisecond later (a genuine race) or an hour later (a sequential retry), waits for the original to finish and replays its exact response instead of processing anything.
 - **`internal/fraud`**: four explainable scoring rules (unusually high amount, suspiciously round amount, too many attempts from one customer in a short window, a new customer's first transaction being unusually large) that combine into a score and a decision: approve, flag for review, or deny.
 - **`internal/processor`**: a mock card-network call, deterministic enough to test both the approval and decline paths on purpose.
 - **`internal/audit`**: an append-only log of every decision, approved, denied for fraud, declined by the processor, or replayed from an idempotency key, retrievable per customer.
 
-## Why I made each choice the way I did
+## Design decisions
 
-**A claim-and-wait store instead of a simple "have I seen this key" check.** The obvious naive implementation is a map from key to response: check it first, if present return it, if not process and store the result. That handles a sequential retry but not a race, two concurrent requests can both miss the map at the same instant and both process for real. The store here claims a key atomically (under one lock) the moment the first request sees it, and every other request for that key blocks on a channel until the claim is complete, then reads the stored result. Verified with a test that fires 50 goroutines at the same key simultaneously and asserts exactly one of them actually processed.
+**A claim-and-wait store instead of a simple seen-keys check.** The obvious naive implementation is a map from key to response: check it first, if present return it, if not process and store the result. That handles a sequential retry but not a race, two concurrent requests can both miss the map at the same instant and both process for real. The store here claims a key atomically (under one lock) the moment the first request sees it, and every other request for that key blocks on a channel until the claim is complete, then reads the stored result. Verified with a test that fires 50 goroutines at the same key simultaneously and asserts exactly one of them actually processed.
 
-**Rules over a trained model for fraud.** Explained in full in `internal/fraud/engine.go`'s package comment: a rule producing "declined: amount exceeds the $5,000.00 threshold" is something a support agent can read to a customer and I can reproduce by hand, a model's score generally isn't. The honest trade-off is that rules only catch patterns someone thought to write down in advance.
+**Rules over a trained model for fraud.** Explained in full in `internal/fraud/engine.go`'s package comment: a rule producing "declined: amount exceeds the $5,000.00 threshold" is something a support agent can read to a customer and anyone can reproduce by hand, where a model's score generally is not. The trade-off is that rules catch the patterns written down in advance.
 
 **A single mutex protecting the fraud engine's per-customer history, and a single mutex in the idempotency store.** Same trade-off documented in [[api-gateway-circuit-breaker]] for its rate limiter and [[llm-gateway]] for its cache: simple and correct at this scale, would need sharding or a shared store to run as multiple replicas without each replica tracking its own separate view of a customer's history.
 
@@ -97,10 +97,10 @@ go run ./cmd/simulate
 
 `.github/workflows/ci.yml`: `build-test` (build, vet, race-detector tests), `docker-build`, and `e2e`, which runs the real `docker compose` stack and `scripts/simulate.sh` on GitHub's runners, verified locally against the actual compiled binaries (without Docker) before this was ever committed.
 
-## Known limitations (things I'd change for a real production system)
+## Scope
 
 - The idempotency store and fraud engine's customer history are both in-memory and per-instance, not shared across replicas. Explained above, under "a single mutex."
 - Completed idempotency records are never evicted, a real system would expire them after some retention window (Stripe, for reference, keeps idempotency keys for 24 hours) instead of holding every one forever.
-- The fraud engine only sees rules I wrote in advance, explained above, under "rules over a trained model."
+- The fraud engine evaluates only the rules defined in advance, explained above under "rules over a trained model".
 - The mock processor's decline logic is a single hardcoded test card, not a realistic distribution of real-world decline reasons (insufficient funds, expired card, network error).
 - No authentication on the API itself, out of scope here since [[api-gateway-circuit-breaker]] already covers building that, and a real deployment of this API would sit behind something like it.

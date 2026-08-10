@@ -1,10 +1,10 @@
 // Package fraud scores a payment attempt using explainable rules rather
 // than a trained model.
 //
-// I picked rules over ML on purpose. A rule producing "declined: amount
+// Rules rather than ML, deliberately. A rule producing "declined: amount
 // $12,000 exceeds the $5,000 high-value threshold" is something a support
-// agent can read to a customer, a regulator can audit, and I can reproduce
-// by hand. A model would need labeled fraud data this project doesn't
+// agent can read to a customer, a regulator can audit, and anyone can
+// reproduce by hand. A model would need labeled fraud data this project doesn't
 // have, a training and evaluation pipeline, and a way to explain a score
 // nobody can point to a single readable reason for. Rules also run in
 // microseconds with no serving infrastructure. The honest trade-off: rules
